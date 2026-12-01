@@ -33,6 +33,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__vita__)
+#include <psp2/kernel/cpu.h>
+#endif
 #include <malloc.h>
 
 typedef void (*GltThunk)(const uint32_t *a, uint8_t *pl, uint32_t *res);
@@ -556,6 +559,47 @@ static void glt_report(void)
 
 /* at every present, from the render thread (nv2a_gl.inc gpu_present): starts the worker after the first frames; off
  * (everything drained) while a capture is made */
+/* (v247) the fourth core (CPU3), which game apps get only with GrapheneCt's CapUnlocker (a kernel plugin). Probed
+ * once: a thread made for core 3 alone that does run there. With it, the GL worker has core 3 to itself (it shared
+ * cores 1/2 with the render thread, the sound chip and XACT's worker), and every thread made without a core
+ * (vitaGL's, SDL's, pthreads', the game's) is kept on cores 0-2 (sceKernelCreateThread wrapped) -- v210 let them
+ * land on core 3 behind the sound chip's priority: stalls of seconds, frozen films. TT_CORE3=0: not used. */
+int __real_sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int pri, SceSize stack, SceUInt attr,
+                                 int mask, const SceKernelThreadOptParam *opt);
+static volatile int s_core3 = -1, s_core3_cpu = -1;
+static int core3_probe(SceSize args, void *argp) { (void)args; (void)argp; s_core3_cpu = sceKernelGetCpuId(); return 0; }
+int tt_core3(void)
+{
+    if (s_core3 < 0) {
+        const char *e = getenv("TT_CORE3");
+        int r = 0;
+        if (!(e && e[0] == '0')) {
+            SceUID t = __real_sceKernelCreateThread("tt_core3_probe", core3_probe, 191, 0x4000, 0, 0x80000, NULL);
+            if (t >= 0) {
+                int n = 0;
+                if (sceKernelStartThread(t, 0, NULL) >= 0) {
+                    while (s_core3_cpu < 0 && n++ < 200) sceKernelDelayThread(1000);
+                    sceKernelWaitThreadEnd(t, NULL, NULL);
+                }
+                sceKernelDeleteThread(t);
+                r = s_core3_cpu == 3;
+            }
+        }
+        s_core3 = r;
+        fprintf(stderr, "  [CORE3] the fourth core %s\n", r ? "in use: the GL worker there alone, every other thread on cores 0-2" :
+                (e && e[0] == '0') ? "not used (TT_CORE3=0)" : "not available (CapUnlocker not installed)");
+    }
+    return s_core3;
+}
+SceUID __wrap_sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int pri, SceSize stack, SceUInt attr,
+                                    int mask, const SceKernelThreadOptParam *opt)
+{
+    if ((mask == 0 || (mask & 0x80000)) && strcmp(name ? name : "", "tt_glt") != 0 && tt_core3()) {
+        mask &= 0x70000;
+        if (!mask) mask = 0x70000;   /* (cores 0-2: core 3 is the GL worker's) */
+    }
+    return __real_sceKernelCreateThread(name, entry, pri, stack, attr, mask, opt);
+}
 void glt_present_hook(int direct)
 {
     static int frames, mode = -1;
@@ -576,10 +620,11 @@ void glt_present_hook(int direct)
             int pr = 160;
             const char *e = getenv("TT_GLT_PRIO");
             if (e && atoi(e) > 0) pr = atoi(e);
-            s_thB = sceKernelCreateThread("tt_glt", glt_worker, pr, 1u << 20, 0, 0x60000 /* cores 1 and 2 */, NULL);
+            const int c3 = tt_core3();
+            s_thB = sceKernelCreateThread("tt_glt", glt_worker, pr, 1u << 20, 0, c3 ? 0x80000 /* (v247) core 3 alone */ : 0x60000 /* cores 1 and 2 */, NULL);
             if (s_thB < 0 || sceKernelStartThread(s_thB, 0, NULL) < 0) { fprintf(stderr, "  [GLT] no worker thread (%08X): off\n", (unsigned)s_thB); mode = 0; s_thB = -1; return; }
             while (!s_tpB) sceKernelDelayThread(100);
-            fprintf(stderr, "  [GLT] the GL worker thread runs (priority %d, cores 1/2, %u MB queue)\n", pr, GLT_RING >> 20);
+            fprintf(stderr, "  [GLT] the GL worker thread runs (priority %d, %s, %u MB queue)\n", pr, c3 ? "core 3" : "cores 1/2", GLT_RING >> 20);
         }
         __atomic_store_n(&g_glt_on, 1, __ATOMIC_SEQ_CST);
         return;
