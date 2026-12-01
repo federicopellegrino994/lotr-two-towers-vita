@@ -1331,8 +1331,28 @@ NTSTATUS __stdcall xbox_NtWriteFile(
         return STATUS_INVALID_HANDLE;
     }
 
-    if (ByteOffset && ByteOffset->QuadPart >= 0)
+    if (ByteOffset && ByteOffset->QuadPart >= 0) {
+        /* (v246) a partition image (made empty since v244: kernel_path.c) written past its end: the gap filled with
+         * zeros first. The memory card does not keep a seek past the end -- the write landed at the end instead, and
+         * the cache partition's files (the game's sound among them) came back as other data: v245's log, the sound
+         * gone in Helm's Deep 3 and from then on in every level. */
+        extern unsigned long long xbox_partition_image_size(const char *host_path);
+        if (xbox_partition_image_size(w32_handle_path(FileHandle))) {
+            struct stat st;
+            if (fstat(fd, &st) == 0 && (long long)st.st_size < ByteOffset->QuadPart) {
+                static const char zeros[16384];
+                long long at = (long long)st.st_size;
+                lseek(fd, (off_t)at, SEEK_SET);
+                while (at < ByteOffset->QuadPart) {
+                    long long k = ByteOffset->QuadPart - at;
+                    ssize_t w = write(fd, zeros, (size_t)(k < (long long)sizeof zeros ? k : (long long)sizeof zeros));
+                    if (w <= 0) { if (w < 0 && errno == EINTR) continue; break; }
+                    at += w;
+                }
+            }
+        }
         lseek(fd, (off_t)ByteOffset->QuadPart, SEEK_SET);
+    }
 
     while (done < Length) {
         n = write(fd, (const char *)Buffer + done, Length - done);

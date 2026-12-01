@@ -1144,7 +1144,7 @@ void sub_0011AC90(void)
     const uint32_t ret = MEM32(esp), res = MEM32(esp + 4), dev = MEM32(0x00124180u);
     unsigned long long t0, t1;
     int k;
-    if (on < 0) { const char *e = getenv("TT_PBDOUBLE"); on = !(e && *e == '0'); }
+    if (on < 0) { const char *e = getenv("TT_PBDOUBLE"); on = e && *e == '1'; }   /* (v246: off unless =1 -- v245's log: the pushbuffer is 3 MB, never doubled; and Helm's Deep 3 waits there under 1 ms in 10 s) */
     /* (v245) a pushbuffer still being read by the GPU when the game records it again: recorded into a second buffer
      * instead of waiting (the GPU goes on reading the first). D3D's own rule decides when a buffer is free -- its
      * last run's time (+8) reached by the GPU (done) -- the same wait, only on the buffer not being recorded into.
