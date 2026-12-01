@@ -1136,6 +1136,7 @@ void sub_0011A8E0(void)
  * [BUNB] every 10 s: the waits by caller, ms in them. */
 extern void sub_0011AC90_gen(void);
 uint32_t tt_kicked_time; int tt_kicked_valid;
+static unsigned tt_pbd_new, tt_pbd_big, tt_pbd_big_kb;
 static unsigned tt_bunb_n[3], tt_bunb_skip; static double tt_bunb_ms[3]; static unsigned long long tt_bunb_t0;
 void sub_0011AC90(void)
 {
@@ -1143,16 +1144,49 @@ void sub_0011AC90(void)
     const uint32_t ret = MEM32(esp), res = MEM32(esp + 4), dev = MEM32(0x00124180u);
     unsigned long long t0, t1;
     int k;
-    if (on < 0) { const char *e = getenv("TT_PBNOWAIT"); on = e && *e == '1'; }   /* (v243: off unless =1 -- v241/v242 froze at the first load, the GPU commands' reading stuck, GET short of PUT) */
+    if (on < 0) { const char *e = getenv("TT_PBDOUBLE"); on = !(e && *e == '0'); }
+    /* (v245) a pushbuffer still being read by the GPU when the game records it again: recorded into a second buffer
+     * instead of waiting (the GPU goes on reading the first). D3D's own rule decides when a buffer is free -- its
+     * last run's time (+8) reached by the GPU (done) -- the same wait, only on the buffer not being recorded into.
+     * v241/v242 left the wait out on the strength of the commands having been read, which a run written but not yet
+     * kicked defeated (they froze). The second buffer from the contiguous window, at the pushbuffer's allocation size
+     * (+0x10; 256 KB at most, 2 MB in all); +4 (Data) points at whichever is recorded. An entry is dropped when +4 is
+     * no longer the buffer it gave (the pushbuffer let go, or made again). TT_PBDOUBLE=0: D3D's wait always. */
     if (on && ret == 0x0011AFDBu && dev && res >= 0x10000u && res < 0x84000000u &&
         !(MEM32(res) & 0x780000u) && !(MEM32(dev + 8) & 0x2004u)) {
         const uint32_t t = MEM32(res + 8), done = MEM32(MEM32(dev + 0x34));
-        /* (v242) v241 kicked here, in the middle of BeginPushBuffer (after 0x00120370): the first load froze, GET stuck
-         * short of PUT. Now no kick: the wait is left out only when that time was already read at an earlier kick */
-        if (!t || (int32_t)(t - done) <= 0 || (tt_kicked_valid && (int32_t)(t - tt_kicked_time) <= 0)) {
-            if (t && (int32_t)(t - done) > 0) tt_bunb_skip++;
-            esp += 8;   /* ret 4 */
-            return;
+        if (t && (int32_t)(t - done) > 0) {
+            enum { PBD_N = 32 };
+            static struct { uint32_t pb, cur, other, other_t; } pbd[PBD_N];
+            static uint32_t pbd_bytes;
+            const uint32_t data = MEM32(res + 4), alloc = MEM32(res + 0x10);
+            int i, e = -1, fr = -1;
+            for (i = 0; i < PBD_N; i++) {
+                if (pbd[i].pb == res) {
+                    if (pbd[i].cur == data) e = i;
+                    else pbd[i].pb = 0;   /* (stale: its second buffer left to the game's own memory, not reused) */
+                }
+                if (!pbd[i].pb && fr < 0) fr = i;
+            }
+            if (e < 0 && (alloc > (256u << 10) || pbd_bytes + alloc > (2u << 20))) { tt_pbd_big++; tt_pbd_big_kb = alloc >> 10; }
+            if (e < 0 && fr >= 0 && alloc >= 0x1000u && alloc <= (256u << 10) && pbd_bytes + alloc <= (2u << 20) &&
+                data >= 0x80000000u && data < 0x84000000u) {
+                extern uint32_t xbox_ContiguousAlloc(uint32_t size, uint32_t align);
+                const uint32_t b = xbox_ContiguousAlloc(alloc, 4096);
+                if (b >= 0x80000000u && b < 0x84000000u) {
+                    pbd[fr].pb = res; pbd[fr].cur = data; pbd[fr].other = b; pbd[fr].other_t = 0;
+                    pbd_bytes += alloc; tt_pbd_new++; e = fr;
+                }
+            }
+            if (e >= 0 && (!pbd[e].other_t || (int32_t)(pbd[e].other_t - done) <= 0)) {
+                const uint32_t nb = pbd[e].other;
+                pbd[e].other = data; pbd[e].other_t = t; pbd[e].cur = nb;
+                MEM32(res + 4) = nb;
+                MEM32(res + 8) = 0;   /* (the new buffer's time: none yet -- set at its first run) */
+                tt_bunb_skip++;
+                esp += 8;   /* ret 4 */
+                return;
+            }
         }
     }
     k = ret == 0x0011AFDBu ? 0 : ret == 0x001191EEu ? 1 : 2;
@@ -1162,8 +1196,8 @@ void sub_0011AC90(void)
     tt_bunb_n[k]++; tt_bunb_ms[k] += (double)(t1 - t0);
     if (!tt_bunb_t0) tt_bunb_t0 = t1;
     if (t1 - tt_bunb_t0 >= 10000) {
-        tt_dbg("  [BUNB] in %u ms: pushbuffers %u waited (%.0f ms), %u already read, not waited for; vertex buffers %u (%.0f ms); others %u (%.0f ms)\n",
-               (unsigned)(t1 - tt_bunb_t0), tt_bunb_n[0], tt_bunb_ms[0], tt_bunb_skip, tt_bunb_n[1], tt_bunb_ms[1], tt_bunb_n[2], tt_bunb_ms[2]);
+        tt_dbg("  [BUNB] in %u ms: pushbuffers %u waited (%.0f ms), %u recorded into the second buffer instead (%u second buffers made, %u too large: %u KB); vertex buffers %u (%.0f ms); others %u (%.0f ms)\n",
+               (unsigned)(t1 - tt_bunb_t0), tt_bunb_n[0], tt_bunb_ms[0], tt_bunb_skip, tt_pbd_new, tt_pbd_big, tt_pbd_big_kb, tt_bunb_n[1], tt_bunb_ms[1], tt_bunb_n[2], tt_bunb_ms[2]);
         tt_bunb_t0 = t1; tt_bunb_n[0] = tt_bunb_n[1] = tt_bunb_n[2] = tt_bunb_skip = 0; tt_bunb_ms[0] = tt_bunb_ms[1] = tt_bunb_ms[2] = 0;
     }
 }
