@@ -63,6 +63,15 @@ Create `ux0:data/twotowers/env.txt` with one `NAME=VALUE` per line:
 | `TT_XACTW=0` | game sound work back on the game thread: sound effects exactly in time, about 3% slower |
 | `TT_PACE=1` | cap at 20 fps (15 when the game cannot keep up) |
 
+## Troubleshooting
+
+- **The game goes straight back to the LiveArea** (versions before v0.4): update to v0.4, then delete
+  `Partition1.img` … `Partition5.img` in `ux0:data/twotowers/saves/` (only those five files: the saves are in the
+  other folders there) and start again. Older versions wrote 5.2 GB of hard-disk images at the first start, and on a
+  card without the room the game quit.
+- Anything else: open an issue with `ux0:data/twotowers/twotowers_log.txt` (and the `.psp2dmp` file from `ux0:data/`
+  after a crash).
+
 ## Building from source
 
 The generated code is made from your own `default.xbe` and is never part of this repository.
