@@ -1200,6 +1200,25 @@ NTSTATUS __stdcall xbox_NtReadFile(
     LARGE_INTEGER t0, t1; NTSTATUS r;
     QueryPerformanceCounter(&t0);
     r = xbox_NtReadFile_do(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset);
+    if (IoStatusBlock && Buffer && ByteOffset && ByteOffset->QuadPart >= 0 &&
+        (r == STATUS_END_OF_FILE || (r == STATUS_SUCCESS && IoStatusBlock->Information < Length))) {
+        /* (v244) a partition image read past its file's end, inside the size the table gives it: zeros, as the
+         * never-written part of a disk (the images are made empty now: kernel_path.c) */
+        extern unsigned long long xbox_partition_image_size(const char *host_path);
+        extern const char *w32_handle_path(HANDLE h);
+        const unsigned long long v = xbox_partition_image_size(w32_handle_path(FileHandle));
+        const unsigned long long off = (unsigned long long)ByteOffset->QuadPart;
+        if (v && off < v) {
+            const ULONG got = r == STATUS_SUCCESS ? (ULONG)IoStatusBlock->Information : 0;
+            ULONG want = Length;
+            if (off + want > v) want = (ULONG)(v - off);
+            if (want > got) memset((uint8_t *)Buffer + got, 0, want - got);
+            IoStatusBlock->Information = want > got ? want : got;
+            IoStatusBlock->Status = STATUS_SUCCESS;
+            r = STATUS_SUCCESS;
+            if (Event) SetEvent(Event);
+        }
+    }
     QueryPerformanceCounter(&t1);
     g_perf_rd_n++; g_perf_rd_kb += (Length + 1023u) >> 10; g_perf_rd_ticks += t1.QuadPart - t0.QuadPart;
 #if defined(__vita__)

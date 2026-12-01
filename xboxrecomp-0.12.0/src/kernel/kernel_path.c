@@ -657,6 +657,19 @@ static void xbox_write_partition_table(const char *path)
     fclose(f);
 }
 
+/* (v244) the size the partition table gives a PartitionN.img under the save folder (1..5), 0 for any other path:
+ * the images are no longer made that size on disk (see xbox_path_init) -- the length reported and the zeros read
+ * past a smaller file's end come from here (kernel_bridge.c, kernel_file.c) */
+unsigned long long xbox_partition_image_size(const char *host_path)
+{
+    static const unsigned long long sectors[6] = { 0, 0x00465400ull, 0x000FA000ull, 0x00177000ull, 0x00177000ull, 0x00177000ull };
+    size_t L = strlen(s_save_dir);
+    char c;
+    if (!host_path || !L || strncmp(host_path, s_save_dir, L) != 0 || strncmp(host_path + L, "/Partition", 10) != 0) return 0;
+    c = host_path[L + 10];
+    if (c < '1' || c > '5' || strcmp(host_path + L + 11, ".img") != 0) return 0;
+    return sectors[c - '0'] * 512ull;
+}
 static BOOL xbox_partition_device_path(const char *xbox_path, char *out, DWORD n)
 {
     static const char *prefix = "\\Device\\Harddisk0\\Partition";
@@ -763,11 +776,20 @@ void xbox_path_init(const char* game_dir, const char* save_dir)
         for (i = 1; i <= 5; i++) {
             struct stat st;
             snprintf(p, sizeof p, "%s/Partition%d.img", s_save_dir, i);
+#if defined(__vita__)
+            /* (v244) only made, empty: the memory card has no sparse files -- truncate wrote every byte, 5.2 GB for
+             * the five, a minute and a half at the first start, and on a card without the room the images came out
+             * short and XAPI sent the title back to the dashboard ("invalid hard disk": a user's log). Their size is
+             * the table's anyway (xbox_partition_image_size), and what was never written reads as zeros. */
+            (void)part_sectors;
+            if (stat(p, &st) != 0) { FILE *f = fopen(p, "ab"); if (f) fclose(f); }
+#else
             if (stat(p, &st) != 0 || (unsigned long long)st.st_size != part_sectors[i] * 512ull) {
                 FILE *f = fopen(p, "ab");
                 if (f) fclose(f);
                 if (truncate(p, (off_t)(part_sectors[i] * 512ull)) != 0) { /* not fatal */ }
             }
+#endif
         }
     }
 

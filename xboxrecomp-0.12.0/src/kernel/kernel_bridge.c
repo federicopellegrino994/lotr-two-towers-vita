@@ -4080,6 +4080,14 @@ static void bridge_NtDeviceIoControlFile(void)
         size.QuadPart = 0;
         if (h && h != INVALID_HANDLE_VALUE)
             GetFileSizeEx(h, &size);
+#if !defined(_WIN32)
+        {   /* (v244) the table's size, whatever the image file's (kernel_path.c) */
+            extern unsigned long long xbox_partition_image_size(const char *host_path);
+            extern const char *w32_handle_path(HANDLE h);
+            const unsigned long long v = (h && h != INVALID_HANDLE_VALUE) ? xbox_partition_image_size(w32_handle_path(h)) : 0;
+            if (v > (unsigned long long)size.QuadPart) size.QuadPart = (LONGLONG)v;
+        }
+#endif
         BRIDGE_MEM32(out_va +  0) = 0;                       /* StartingOffset */
         BRIDGE_MEM32(out_va +  4) = 0;
         BRIDGE_MEM32(out_va +  8) = (uint32_t)size.LowPart;  /* PartitionLength */
