@@ -905,7 +905,74 @@ int xbox_Nv2aDrained(void)
     return *(volatile uint32_t *)(regs + NV2A_USER_DMA_PUT) == *(volatile uint32_t *)(regs + NV2A_USER_DMA_GET)
            && xbox_PbRingEmpty();   /* (and the render thread has executed all it was given) */
 }
+static void kick_now_sync(void);
+#if defined(__vita__)
+/* (v249) the GPU commands read on a thread of their own, on the fourth core (with the GL worker), when there is one:
+ * a kick only asks for it. The game thread spent 4-5 ms a frame reading them in the prologue (8%), 1.5-2.5 in the
+ * battles. Hardware reads them beside the CPU too; GET (D3D's measure of the room in its ring) moves when they are
+ * read. The one way a later read differs -- a recorded pushbuffer's way back patched again -- is handled in the
+ * scan (nv2a_pb_scan.c, v249). TT_PBASYNC=0: read on the kicking thread, as before. */
+#include <psp2/kernel/threadmgr.h>
+static volatile int s_pba = -1, s_pba_sleep, s_pba_req;
+static SceUID s_pba_sema = -1;
+volatile unsigned g_pba_kicks, g_pba_runs;
+static int pba_thread(SceSize args, void *argp)
+{
+    (void)args; (void)argp;
+    for (;;) {
+        __atomic_store_n(&s_pba_sleep, 1, __ATOMIC_SEQ_CST);
+        if (!__atomic_exchange_n(&s_pba_req, 0, __ATOMIC_SEQ_CST))
+            sceKernelWaitSema(s_pba_sema, 1, NULL);
+        __atomic_store_n(&s_pba_sleep, 0, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&s_pba_req, 0, __ATOMIC_SEQ_CST);
+        g_pba_runs++;
+        kick_now_sync();
+        {
+            static DWORD t0;
+            const DWORD t = GetTickCount();
+            if (!t0) t0 = t;
+            if (t - t0 >= 10000) {
+                extern volatile unsigned g_pb_jump_fixed;
+                fprintf(stderr, "  [PBASYNC] in %u ms: %u kicks, %u reads, %u ways back taken from the jump out\n",
+                        (unsigned)(t - t0), g_pba_kicks, g_pba_runs, g_pb_jump_fixed);
+                t0 = t; g_pba_kicks = g_pba_runs = 0; g_pb_jump_fixed = 0;
+            }
+        }
+    }
+    return 0;
+}
+static int pba_on(void)
+{
+    if (s_pba < 0) {
+        extern int tt_core3(void);
+        const char *e = getenv("TT_PBASYNC");
+        int on = !(e && e[0] == '0') && tt_core3();
+        if (on) {
+            SceUID t;
+            s_pba_sema = sceKernelCreateSema("tt_c3_pbscan", 0, 0, 0x7FFFFFFF, NULL);
+            t = s_pba_sema >= 0 ? sceKernelCreateThread("tt_c3_pbscan", pba_thread, 140, 0x10000, 0, 0x80000, NULL) : -1;
+            if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) on = 0;
+        }
+        fprintf(stderr, "  [PBASYNC] the GPU commands read %s\n", on ? "on their own thread (core 3)" : "by the kicking thread");
+        s_pba = on;
+    }
+    return s_pba;
+}
+#endif
 void xbox_Nv2aKickNow(void)
+{
+#if defined(__vita__)
+    if (pba_on()) {
+        g_pba_kicks++;
+        __atomic_store_n(&s_pba_req, 1, __ATOMIC_SEQ_CST);
+        if (__atomic_exchange_n(&s_pba_sleep, 0, __ATOMIC_SEQ_CST))
+            sceKernelSignalSema(s_pba_sema, 1);
+        return;
+    }
+#endif
+    kick_now_sync();
+}
+static void kick_now_sync(void)
 {
     extern void nv2a_pb_run(uint32_t, uint32_t);
     extern uint32_t nv2a_pb_get(void);

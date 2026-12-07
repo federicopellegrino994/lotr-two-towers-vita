@@ -296,6 +296,8 @@ static uint32_t s_flow[16][2];
 static unsigned s_flow_n;
 #define FLOW_NOTE(at, w) do { s_flow[s_flow_n & 15][0] = (at); s_flow[s_flow_n & 15][1] = (w); s_flow_n++; } while (0)
 
+static uint32_t s_jret, s_jblk;   /* (v249) a jump out of the ring: the word after it, and where it went */
+volatile unsigned g_pb_jump_fixed;
 uint32_t nv2a_pb_get(void)  { return s_get & 0x0FFFFFFFu; }
 uint32_t nv2a_pb_subr(void) { return s_in_call ? ((s_subr & 0x0FFFFFFFu) | 1u) : 0u; }
 
@@ -684,10 +686,22 @@ static void nv2a_pb_run_(uint32_t put_phys, uint32_t init_get_phys)
         words++;
 
         if ((w & 3u) == 1u) {                               /* jump */
+            uint32_t tgt = XBOX_CONTIG_BASE | (w & 0x0FFFFFFCu);
             FLOW_NOTE(s_get, w);
             if (trace) fprintf(stderr, "  [PBFLOW] %08X jump %08X\n", s_get, w & ~3u);
-            if (!PB_TARGET_OK(XBOX_CONTIG_BASE | (w & 0x0FFFFFFCu))) { words = 0x200000u; break; }
-            s_get = XBOX_CONTIG_BASE | (w & 0x0FFFFFFCu);
+            if (!PB_TARGET_OK(tgt)) { words = 0x200000u; break; }
+            /* (v249) D3D runs a recorded pushbuffer by a jump out of its kickoff ring to the buffer, whose last word
+             * jumps back to the ring word after that jump -- and patches that last word again at the buffer's next
+             * run. Read after the next run was written (the commands read on a thread of their own, v249), the
+             * buffer's last jump goes to the newer place. The way back is known: the word after the jump out. */
+            if (s_jret && s_get >= s_jblk && s_get - s_jblk < 0x400000u) {
+                const uint32_t d = tgt > s_jret ? tgt - s_jret : s_jret - tgt;
+                if (tgt != s_jret && d < 0x10000u) { g_pb_jump_fixed++; tgt = s_jret; }
+                if (tgt == s_jret) s_jret = 0;
+            } else if (!s_jret && (tgt > s_get ? tgt - s_get : s_get - tgt) >= 0x10000u) {
+                s_jret = s_get + 4; s_jblk = tgt;
+            }
+            s_get = tgt;
             continue;
         }
         if ((w & 0xE0000003u) == 0x20000000u) {             /* old jump */

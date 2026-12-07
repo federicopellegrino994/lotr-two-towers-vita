@@ -594,7 +594,7 @@ int tt_core3(void)
 SceUID __wrap_sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int pri, SceSize stack, SceUInt attr,
                                     int mask, const SceKernelThreadOptParam *opt)
 {
-    if ((mask == 0 || (mask & 0x80000)) && strcmp(name ? name : "", "tt_glt") != 0 && tt_core3()) {
+    if ((mask == 0 || (mask & 0x80000)) && strcmp(name ? name : "", "tt_glt") != 0 && strncmp(name ? name : "", "tt_c3_", 6) != 0 && tt_core3()) {
         mask &= 0x70000;
         if (!mask) mask = 0x70000;   /* (cores 0-2: core 3 is the GL worker's) */
     }
