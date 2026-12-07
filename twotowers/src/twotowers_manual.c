@@ -14326,9 +14326,59 @@ static void tt_al_log(void)
         tt_bc_poses = tt_bc_bones = 0; memset(tt_bc_fn, 0, sizeof tt_bc_fn); memset(tt_bc_n, 0, sizeof tt_bc_n);
         tl = t; tt_al_made = tt_al_skipped = tt_al_nofig = 0; memset(tt_al_hist, 0, sizeof tt_al_hist); memset(tt_al_why, 0, sizeof tt_al_why); }
 }
+/* (v252) while the poses run on two threads (s_pw_phase), a figure is posed by one thread at a time: a pose
+ * can ask for another figure's bones (the look-at 0x81CC0 / 0x9B170 through vtable +0x84 -> 0x2D820 -> here), and
+ * two threads posing the same figure at once spoiled its track cursors / buffer (v251: the whole world went
+ * on with NaN positions -- nothing drawn but the HUD). The other thread's figure is waited for (then its
+ * "posed" flag sends the lifted function down its done path); after 5 ms (each waiting for the other) on
+ * without it. */
+static volatile int s_pw_phase, s_pw_cl_lock;
+static volatile uint32_t s_pw_cl_o[16];
+static void *volatile s_pw_cl_who[16];
+static void *s_pw_game_ctx;
+#if defined(__vita__)
+#include "recomp_fastregs.h"
+#define TT_PW_ME() ((void *)recomp_ctx())
+extern int sceKernelDelayThread(unsigned int usec);
+extern unsigned long long sceKernelGetProcessTimeWide(void);
+#else
+#define TT_PW_ME() ((void *)&g_eax)
+#endif
+static void pw_cl_lock(void) { int n = 0; while (__sync_lock_test_and_set(&s_pw_cl_lock, 1)) if (++n > 64) { Sleep(0); n = 0; } }
+static int pw_claim(uint32_t o)
+{
+    void *me = TT_PW_ME();
+    int k, other = 0;
+    pw_cl_lock();
+    for (k = 0; k < 16; k++) if (s_pw_cl_o[k] == o) { other = s_pw_cl_who[k] != me; break; }
+    if (k == 16) {
+        for (k = 0; k < 16; k++) if (!s_pw_cl_o[k]) { s_pw_cl_o[k] = o; s_pw_cl_who[k] = me; break; }
+        __sync_lock_release(&s_pw_cl_lock);
+        return k < 16 ? k + 1 : 0;
+    }
+    __sync_lock_release(&s_pw_cl_lock);
+    if (other) {   /* the other thread is posing it: wait */
+#if defined(__vita__)
+        const unsigned long long t0 = sceKernelGetProcessTimeWide();
+        while (s_pw_cl_o[k] == o && sceKernelGetProcessTimeWide() - t0 < 5000u) sceKernelDelayThread(20);
+#else
+        int n; for (n = 0; n < 250 && s_pw_cl_o[k] == o; n++) Sleep(0);
+#endif
+        __sync_synchronize();
+    }
+    return 0;
+}
+static void pw_release(int c) { if (c) { __sync_synchronize(); s_pw_cl_o[c - 1] = 0; } }
 void sub_0002CA60(void)
 {
     const uint32_t o = ecx;
+    if (s_pw_phase) {   /* (v252) asked for during the two-thread poses: one thread a figure */
+        const int c = pw_claim(o);
+        if (TT_PW_ME() == s_pw_game_ctx && tt_al_decide(o, MEM32(esp + 4))) { sub_0002CA60_gen(); pw_release(c); return; }
+        sub_0002CA60_gen();
+        pw_release(c);
+        return;
+    }
     if (tt_al_decide(o, MEM32(esp + 4))) { sub_0002CA60_gen(); return; }
     {   /* (v172) [BONES] which functions sample the bones' tracks ([+0x5E4] per bone: rotation, position), for a native pose */
         if (tt_bonecensus_on() && o >= 0x10000u && o < 0x84000000u && MEM8(o + 0x90u) == 0) {
@@ -14367,7 +14417,6 @@ extern void sub_00051E10_gen(void);
 extern void sub_00025FE0_gen(void);
 #define PW_MAX 64
 #if defined(__vita__)
-#include "recomp_fastregs.h"
 #define TT_PW_SET_CUR(v) (recomp_ctx()->r_pad = (v))   /* (gen: TT_K201184) */
 #else
 #define TT_PW_SET_CUR(v) (MEM32(0x201184u) = (v))
@@ -14384,6 +14433,7 @@ static void pw_pose_one(uint32_t o, uint32_t arg)
 {
     /* 0x2D820 as the loop calls it: not posed yet -> 0x2CA60(arg, 0), thiscall, ret 8 */
     const uint32_t sb = ebx, ss = esi, sd = edi;
+    const int c = pw_claim(o);
     if (MEM8(o + 0x90u) == 0) {
         ecx = o;
         esp -= 4; MEM32(esp) = 0;
@@ -14391,6 +14441,7 @@ static void pw_pose_one(uint32_t o, uint32_t arg)
         esp -= 4; MEM32(esp) = 0x0002D836u;   /* (the return address 0x2D820 gives it) */
         sub_0002CA60_gen();
     }
+    pw_release(c);
     ebx = sb; esi = ss; edi = sd;
 }
 static int pw_run_share(void)
@@ -14455,16 +14506,29 @@ static int pw_on(void)
         return 0;   /* (this frame the lifted loop: the worker starts) */
     }
 }
+/* (the lock is the thread's own again inside: recursive) */
+static void *volatile s_pw_lock_who;
+static int s_pw_lock_depth;
+static void pw_lock(void)
+{
+    void *me = TT_PW_ME();
+    int n = 0;
+    if (s_pw_lock_who == me) { s_pw_lock_depth++; return; }
+    while (__sync_lock_test_and_set(&s_pw_lock, 1)) { if (++n > 64) { Sleep(0); n = 0; } }
+    s_pw_lock_who = me; s_pw_lock_depth = 1;
+}
+static void pw_unlock(void) { if (--s_pw_lock_depth == 0) { s_pw_lock_who = 0; __sync_lock_release(&s_pw_lock); } }
 void sub_00025FE0(void)
 {
-    if (s_pw_state == 1) {
-        int n = 0;
-        while (__sync_lock_test_and_set(&s_pw_lock, 1)) { if (++n > 64) { Sleep(0); n = 0; } }
-        sub_00025FE0_gen();
-        __sync_lock_release(&s_pw_lock);
-        return;
-    }
+    if (s_pw_state == 1) { pw_lock(); sub_00025FE0_gen(); pw_unlock(); return; }
     sub_00025FE0_gen();
+}
+/* (v252) the animation events 0x25E80 (sounds, effects: messages to the same queue 0x43C628) under the same lock */
+extern void sub_00025E80_gen(void);
+void sub_00025E80(void)
+{
+    if (s_pw_state == 1) { pw_lock(); sub_00025E80_gen(); pw_unlock(); return; }
+    sub_00025E80_gen();
 }
 void sub_00051E10(void)
 {
@@ -14492,7 +14556,8 @@ void sub_00051E10(void)
         s_pw_fpcw = g_fp_control_word; s_pw_done = 0; s_pw_n = np;
         __sync_synchronize();
         s_pw_next = 0;
-        if (np > 1) { s_pw_st = 1; __sync_synchronize(); s_pw_gen++; SetEvent(s_pw_ev); }
+        s_pw_game_ctx = TT_PW_ME();
+        if (np > 1) { s_pw_phase = 1; s_pw_st = 1; __sync_synchronize(); s_pw_gen++; SetEvent(s_pw_ev); }
         pw_run_share();
         if (np > 1 && __sync_bool_compare_and_swap(&s_pw_st, 1, 0)) { /* (the worker never started: all done here) */ }
         else if (s_pw_done < np || s_pw_st) {
@@ -14506,6 +14571,7 @@ void sub_00051E10(void)
 #endif
         }
         __sync_synchronize();
+        s_pw_phase = 0;
         s_pw_poses += (unsigned)np;
     }
     {   /* the other entries, in their order, as the lifted loop calls them */
