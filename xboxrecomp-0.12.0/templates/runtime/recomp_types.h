@@ -736,7 +736,38 @@ RECOMP_XMM_LANEWISE(XMM_RCP, 1.0f / b.f[i])
 #define RECOMP_K0 ((uintptr_t)g_xbox_mem_offset)
 #endif
 #define RECOMP_KP(addr) (_k0 + (uintptr_t)(uint32_t)(addr))
-#if defined(__vita__)
+#if defined(__vita__) && !defined(RECOMP_KSTACK_VOLATILE)
+/* (v250) the guest stack's accesses (a K accessor whose address is not a
+ * constant: L_esp / ebp plus an offset) as plain memory, not volatile: the
+ * stack is the thread's own, so the compiler may keep a value it just
+ * stored or loaded instead of reading it again, and order the accesses as
+ * it likes (an opaque call or an access through another pointer still
+ * makes it store / load). Plain aligned types (the packed ones turned
+ * constant stores into byte stores): the guest stack is 4-aligned, and a
+ * 32-bit stack access at an offset that is not, or indexed by a register
+ * without a scale of 4/8, keeps the MEM32 form (postproc_fast.py
+ * stack_word_aligned; 103 in the game), since two aligned 32-bit accesses
+ * may be merged into an LDRD/STRD, which faults when misaligned. Constant
+ * addresses (the game's globals, which other threads and callbacks may
+ * change) stay volatile. RECOMP_KSTACK_VOLATILE: the old way. */
+typedef uint8_t  __attribute__((may_alias)) recomp_k8_t;
+typedef uint16_t __attribute__((may_alias)) recomp_k16_t;
+typedef uint32_t __attribute__((may_alias)) recomp_k32_t;
+typedef int8_t   __attribute__((may_alias)) recomp_ks8_t;
+typedef int16_t  __attribute__((may_alias)) recomp_ks16_t;
+typedef int32_t  __attribute__((may_alias)) recomp_ks32_t;
+#define RECOMP_KSEL(VT, PT, addr) __builtin_choose_expr(__builtin_constant_p(addr), \
+    *(volatile VT *)RECOMP_KP(addr), *(PT *)RECOMP_KP(addr))
+#define KMEM8(addr)   RECOMP_KSEL(uint8_t,  recomp_k8_t,   addr)
+#define KMEM16(addr)  RECOMP_KSEL(uint16_t, recomp_k16_t,  addr)
+#define KMEM32(addr)  RECOMP_KSEL(uint32_t, recomp_k32_t,  addr)
+#define KSMEM8(addr)  RECOMP_KSEL(int8_t,   recomp_ks8_t,  addr)
+#define KSMEM16(addr) RECOMP_KSEL(int16_t,  recomp_ks16_t, addr)
+#define KSMEM32(addr) RECOMP_KSEL(int32_t,  recomp_ks32_t, addr)
+#define KSMEM64(addr) (((recomp_s64_t *)RECOMP_KP(addr))->v)
+#define KMEMF(addr)   (((recomp_f32_t *)RECOMP_KP(addr))->v)
+#define KMEMD(addr)   (((recomp_f64_t *)RECOMP_KP(addr))->v)
+#elif defined(__vita__)
 #define KMEM8(addr)   (*(volatile uint8_t  *)RECOMP_KP(addr))
 #define KMEM16(addr)  (*(volatile uint16_t *)RECOMP_KP(addr))
 #define KMEM32(addr)  (*(volatile uint32_t *)RECOMP_KP(addr))

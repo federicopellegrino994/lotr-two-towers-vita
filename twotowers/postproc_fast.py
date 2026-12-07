@@ -128,6 +128,24 @@ def is_ram(arg, framed):
     return False
 
 
+def stack_word_aligned(arg):
+    """(v250) a 32-bit stack access the K form may take: the K stack accesses
+    are plain (not volatile) on the Vita, so two of them may be merged into an
+    LDRD/STRD, which faults on an address that is not a multiple of 4. The
+    guest stack is 4-aligned; an offset that is not, or a register added
+    without a scale of 4 or 8, keeps the MEM32 form."""
+    a = arg.strip()
+    if not re.match(r'^(L_esp|ebp)\b', a):
+        return True
+    for t in re.findall(r'\+\s*(L_e[a-z]{2}|ebp)\b(\s*\*\s*(\d+))?', a[3:]):
+        if t[2] not in ('4', '8'):
+            return False
+    mm = re.search(r'[+-]\s*(-?)(0x[0-9A-Fa-f]+|\d+)\s*$', a)
+    if mm and int(mm.group(2), 0) % 4:
+        return False
+    return True
+
+
 def ebp_is_frame(m):
     """ebp is this function's frame pointer and nothing else."""
     sets = [x for x in re.finditer(r'\bebp\s*=(?!=)\s*([^;]*);', m)]
@@ -226,7 +244,8 @@ def convert(body):
         name = mm.group(1)
         if name in ACC1:
             args, j = call_args(m, mm.end())
-            if len(args) == 1 and is_ram(m[args[0][0]:args[0][1]], framed):
+            if len(args) == 1 and is_ram(m[args[0][0]:args[0][1]], framed) \
+                    and (name not in ('MEM32', 'SMEM32') or stack_word_aligned(m[args[0][0]:args[0][1]])):
                 edits.append((mm.start(1), mm.end(1), 'K' + name))
                 nk += 1
         elif name in ('PUSH32', 'POP32'):

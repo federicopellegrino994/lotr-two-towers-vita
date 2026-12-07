@@ -457,6 +457,25 @@ static struct {
     int vao;
 } g_sh;
 static void gpu_sh_reset(void) { memset(&g_sh, 0, sizeof g_sh); }
+/* The four stages' textures and samplers. (v250) Only the stages that
+ * changed once the bindings are known (g_sh.tex_ok): before, any change
+ * bound all four again -- 12 vitaGL calls through the GL worker's queue for
+ * what was mostly one texture. Every other place that binds a texture
+ * clears tex_ok (or resets g_sh), so the full set is bound after it; the
+ * active unit left at the end is never relied on (each other binder picks
+ * its own first). TT_BINDALL=1: all four every time, as before. */
+static void gpu_bind_units(const GLuint *tex, const GLuint *smp)
+{
+    static int all = -1;
+    int k;
+    if (all < 0) { const char *e = getenv("TT_BINDALL"); all = e && e[0] == '1'; }
+    for (k = 0; k < 4; k++) {
+        const int full = all || !g_sh.tex_ok;
+        if (full || tex[k] != g_sh.tex[k]) { glActiveTexture(GL_TEXTURE0 + k); glBindTexture(GL_TEXTURE_2D, tex[k]); }
+        if (full || smp[k] != g_sh.smp[k]) glBindSampler((GLuint)k, smp[k]);
+    }
+    memcpy(g_sh.tex, tex, sizeof g_sh.tex); memcpy(g_sh.smp, smp, sizeof g_sh.smp); g_sh.tex_ok = 1;
+}
 
 #if defined(__vita__)
 static void zrec_bound(GLuint fbo);
@@ -2258,7 +2277,7 @@ static int gpu_init(void)
         return 0;
     }
     g_win = (SDL_Window *)(uintptr_t)1;   /* (no SDL window: vitaGL draws to the display) */
-    fprintf(stderr, "  [VGL] GPU renderer (v249) on %s / %s; shaders compiled when first used (cached)\n",
+    fprintf(stderr, "  [VGL] GPU renderer (v250) on %s / %s; shaders compiled when first used (cached)\n",
             (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER));
     if (0)
 #endif
@@ -3205,12 +3224,7 @@ static void gpu_bind_stages(void)
     }
     if (!g_sh.tex_ok || memcmp(g_sh.tex, tex, sizeof tex) || memcmp(g_sh.smp, smp, sizeof smp)) {
         VWHERE("stages: GL texture binds");
-        for (k = 0; k < 4; k++) {
-            glActiveTexture(GL_TEXTURE0 + k);
-            glBindTexture(GL_TEXTURE_2D, tex[k]);
-            glBindSampler((GLuint)k, smp[k]);
-        }
-        memcpy(g_sh.tex, tex, sizeof tex); memcpy(g_sh.smp, smp, sizeof smp); g_sh.tex_ok = 1;
+        gpu_bind_units(tex, smp);
     }
     g_bs_gen++;
     VWHERE("batch: textures/stages");
@@ -5722,13 +5736,7 @@ static void vsm_flush(void)
         VsmBucket *B = &g_vsm.b[b];
         if (!B->nv || !B->ni) continue;
         if (!g_sh.tex_ok || memcmp(g_sh.tex, B->tex, sizeof B->tex) || memcmp(g_sh.smp, B->smp, sizeof B->smp)) {
-            int k;
-            for (k = 0; k < 4; k++) {
-                glActiveTexture(GL_TEXTURE0 + k);
-                glBindTexture(GL_TEXTURE_2D, B->tex[k]);
-                glBindSampler((GLuint)k, B->smp[k]);
-            }
-            memcpy(g_sh.tex, B->tex, sizeof B->tex); memcpy(g_sh.smp, B->smp, sizeof B->smp); g_sh.tex_ok = 1;
+            gpu_bind_units(B->tex, B->smp);
             rebound = 1;
         }
         gpu_use(B->prog);

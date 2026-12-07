@@ -2675,6 +2675,19 @@ static DWORD WINAPI kernel_timer_thread(LPVOID unused)
     }
 #if defined(__vita__)
     { extern volatile int g_thid_timer; extern int sceKernelGetThreadId(void); g_thid_timer = sceKernelGetThreadId(); }   /* (v128, [CPU]) */
+    {   /* (v250) on the fourth core when there is one (CapUnlocker): CreateThread puts every guest thread on
+         * cores 0/2 at the game thread's priority, so the timer (vblank and timer DPCs, ~2.4 ms a frame) shared
+         * core 0 with the game thread turn by turn ([THREADS] "timer: cpu 0"). Core 3 holds the GL worker
+         * (idle ~75%) and the pushbuffer reader. TT_TIMER_C3=0: cores 0/2 as before. */
+        extern int tt_core3(void);
+        extern int sceKernelChangeThreadCpuAffinityMask(int thid, int mask);
+        extern int sceKernelGetThreadId(void);
+        const char *e = getenv("TT_TIMER_C3");
+        if (!(e && e[0] == '0') && tt_core3()) {
+            int r = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), 0x80000);
+            fprintf(stderr, "  [TIMER] the timer thread on core 3 (%d)\n", r);
+        }
+    }
 #endif
 
     {
