@@ -14289,32 +14289,49 @@ static int tt_al_far(uint32_t o, uint32_t wm)
         return d2 > 2.25f * h2 ? 1 : 0;
     }
 }
-void sub_0002CA60(void)
+static int tt_al_on(void) { static int on = -1; if (on < 0) { const char *e = getenv("TT_ANIMLOD"); on = !(e && *e == '0'); } return on; }
+/* (v251) the pose LOD's choice for one pose of o for the world matrix wm: 1 = the pose made last time stands
+ * ([+0x90] set here; the lifted function is still called, its "done" path) */
+static int tt_al_decide(uint32_t o, uint32_t wm)
 {
-    static int on = -1;
-    const uint32_t o = ecx;
-    if (on < 0) { const char *e = getenv("TT_ANIMLOD"); on = !(e && *e == '0'); }
-    if (on && o >= 0x10000u && o < 0x84000000u && MEM8(o + 0x90u) == 0) {
+    if (tt_al_on() && o >= 0x10000u && o < 0x84000000u && MEM8(o + 0x90u) == 0) {
         const uint32_t buf = MEM32(o + 0x5E0u), mdl = MEM32(o + 0x58u);
         unsigned i = ((o >> 4) * 2654435761u) >> 23, k;   /* (9 bits) */
         for (k = 0; k < 8; k++, i = (i + 1) & (TT_AL_N - 1)) if (tt_al[i].o == o || !tt_al[i].o) break;
         if (k < 8) {
-            int far = tt_al_far(o, MEM32(esp + 4));
+            int far = tt_al_far(o, wm);
             if (tt_al[i].o == o && tt_al[i].made && tt_al[i].buf == buf && tt_al[i].mdl == mdl && far && tt_al[i].skip < (unsigned)far) {
                 tt_al[i].skip++;
                 tt_al_skipped++;
                 MEM8(o + 0x90u) = 1;   /* (the pose made last time stands) */
-                sub_0002CA60_gen();
-                return;
+                return 1;
             }
             tt_al[i].o = o; tt_al[i].buf = buf; tt_al[i].mdl = mdl; tt_al[i].skip = 0; tt_al[i].made = 1;
             tt_al_made++;
         }
     }
+    return 0;
+}
+static int tt_bonecensus_on(void) { static int cen = -1; if (cen < 0) { const char *e = getenv("TT_BONECENSUS"); cen = e && *e == '1'; } return cen; }   /* (v235: off unless =1) */
+static void tt_al_log(void)
+{   /* ([ANIMLOD] every 10 s) */
+    static uint32_t tl;
+    uint32_t t = coop_now();
+    if (t - tl > 10000u) { if (tl && tt_al_on()) tt_dbg("  [ANIMLOD] in 10 s: %u poses made, %u kept from the time before (far figures); %u without a figure or camera (matrix %u, hero %u, camera %u); distance in camera-hero lengths <1 %u, <1.5 %u, <2 %u, <3 %u, <4 %u, more %u\n",
+        tt_al_made, tt_al_skipped, tt_al_nofig, tt_al_why[0], tt_al_why[1], tt_al_why[2], tt_al_hist[0], tt_al_hist[1], tt_al_hist[2], tt_al_hist[3], tt_al_hist[4], tt_al_hist[5]);
+        if (tl && tt_bc_poses) { char bb[700]; int q2 = 0, z, w;
+            for (w = 0; w < 2; w++) { q2 += snprintf(bb + q2, sizeof bb - q2, w ? "; positions" : " rotations");
+                for (z = 0; z < 16 && tt_bc_fn[w][z]; z++) q2 += snprintf(bb + q2, sizeof bb - q2, " %08X x%u", tt_bc_fn[w][z], tt_bc_n[w][z]); }
+            tt_dbg("  [BONES] in 10 s: %u poses, %u bones;%s\n", tt_bc_poses, tt_bc_bones, bb); }
+        tt_bc_poses = tt_bc_bones = 0; memset(tt_bc_fn, 0, sizeof tt_bc_fn); memset(tt_bc_n, 0, sizeof tt_bc_n);
+        tl = t; tt_al_made = tt_al_skipped = tt_al_nofig = 0; memset(tt_al_hist, 0, sizeof tt_al_hist); memset(tt_al_why, 0, sizeof tt_al_why); }
+}
+void sub_0002CA60(void)
+{
+    const uint32_t o = ecx;
+    if (tt_al_decide(o, MEM32(esp + 4))) { sub_0002CA60_gen(); return; }
     {   /* (v172) [BONES] which functions sample the bones' tracks ([+0x5E4] per bone: rotation, position), for a native pose */
-        static int cen = -1;
-        if (cen < 0) { const char *e = getenv("TT_BONECENSUS"); cen = e && *e == '1'; }   /* (v235: off unless =1) */
-        if (cen && o >= 0x10000u && o < 0x84000000u && MEM8(o + 0x90u) == 0) {
+        if (tt_bonecensus_on() && o >= 0x10000u && o < 0x84000000u && MEM8(o + 0x90u) == 0) {
             const uint32_t m = MEM32(o + 0x58u), t = MEM32(o + 0x5E4u);
             if (m >= 0x10000u && m < 0x84000000u && t >= 0x10000u && t < 0x84000000u) {
                 const uint32_t h = MEM32(m + 8u), nb = (h < 0x1000000u) ? MEM32(m + h + 8u) : 0;
@@ -14331,18 +14348,192 @@ void sub_0002CA60(void)
         }
     }
     sub_0002CA60_gen();
-    {   /* ([ANIMLOD] every 10 s) */
-        static uint32_t tl;
-        uint32_t t = coop_now();
-        if (t - tl > 10000u) { if (tl && on) tt_dbg("  [ANIMLOD] in 10 s: %u poses made, %u kept from the time before (far figures); %u without a figure or camera (matrix %u, hero %u, camera %u); distance in camera-hero lengths <1 %u, <1.5 %u, <2 %u, <3 %u, <4 %u, more %u\n",
-            tt_al_made, tt_al_skipped, tt_al_nofig, tt_al_why[0], tt_al_why[1], tt_al_why[2], tt_al_hist[0], tt_al_hist[1], tt_al_hist[2], tt_al_hist[3], tt_al_hist[4], tt_al_hist[5]);
-            if (tl && tt_bc_poses) { char bb[700]; int q2 = 0, z, w;
-                for (w = 0; w < 2; w++) { q2 += snprintf(bb + q2, sizeof bb - q2, w ? "; positions" : " rotations");
-                    for (z = 0; z < 16 && tt_bc_fn[w][z]; z++) q2 += snprintf(bb + q2, sizeof bb - q2, " %08X x%u", tt_bc_fn[w][z], tt_bc_n[w][z]); }
-                tt_dbg("  [BONES] in 10 s: %u poses, %u bones;%s\n", tt_bc_poses, tt_bc_bones, bb); }
-            tt_bc_poses = tt_bc_bones = 0; memset(tt_bc_fn, 0, sizeof tt_bc_fn); memset(tt_bc_n, 0, sizeof tt_bc_n);
-            tl = t; tt_al_made = tt_al_skipped = tt_al_nofig = 0; memset(tt_al_hist, 0, sizeof tt_al_hist); memset(tt_al_why, 0, sizeof tt_al_why); }
+    tt_al_log();
+}
+
+/* (v251, PS Vita speed) THE FRAME'S POSES ON TWO CORES. 0x00051E10 is the pass that poses the frame's figures
+ * before anything is drawn: for each of [0x19BD24] entries, the object [0x19C654 + 4i] is asked to pose
+ * itself (vtable +0x24, thiscall, one argument: its world matrix 0x19BD30 + 0x40 i, or 0 when the byte
+ * [0x19C630 + i] is set). For the figures (+0x24 = 0x2D820: "posed already? if not, 0x2CA60(matrix, 0)") the
+ * skeleton is made into the figure's own buffer -- 10-20% of the game thread in a crowd. Here those poses are
+ * shared between the game thread and a worker on the fourth core (CapUnlocker) and both wait for the last one;
+ * the other entries then run in their order on the game thread, as the lifted loop would.
+ * What the poses share: the "current bone buffer" global 0x201184 -- per thread now (TT_K201184, the register
+ * file's spare word); the attachments' update 0x25FE0 (a figure's weapons placed on its bones, messages posted to
+ * the game's message queue, whose slots are taken without a lock) -- run under a lock here (sub_00025FE0); the
+ * pose LOD's table -- decided by the game thread before the split. A figure listed twice, and anything in co-op
+ * or Versus, keeps the game thread. TT_POSEPAR=0: the lifted loop. [POSEPAR] every 10 s. */
+extern void sub_00051E10_gen(void);
+extern void sub_00025FE0_gen(void);
+#define PW_MAX 64
+#if defined(__vita__)
+#include "recomp_fastregs.h"
+#define TT_PW_SET_CUR(v) (recomp_ctx()->r_pad = (v))   /* (gen: TT_K201184) */
+#else
+#define TT_PW_SET_CUR(v) (MEM32(0x201184u) = (v))
+#endif
+static struct { uint32_t o, arg; } s_pw_e[PW_MAX];
+static volatile int s_pw_n, s_pw_next, s_pw_done, s_pw_state = -1;   /* state: -1 not decided, 0 off, 1 on */
+static volatile uint32_t s_pw_gen;
+static volatile int s_pw_st;   /* the worker's part in a pass: 0 none, 1 asked, 2 running (the game thread waits for 0) */
+static volatile uint16_t s_pw_fpcw;
+static void *s_pw_ev;
+static volatile int s_pw_lock;   /* (the attachments' update) */
+static volatile unsigned s_pw_frames, s_pw_poses, s_pw_worker, s_pw_serial, s_pw_wait_us;
+static void pw_pose_one(uint32_t o, uint32_t arg)
+{
+    /* 0x2D820 as the loop calls it: not posed yet -> 0x2CA60(arg, 0), thiscall, ret 8 */
+    const uint32_t sb = ebx, ss = esi, sd = edi;
+    if (MEM8(o + 0x90u) == 0) {
+        ecx = o;
+        esp -= 4; MEM32(esp) = 0;
+        esp -= 4; MEM32(esp) = arg;
+        esp -= 4; MEM32(esp) = 0x0002D836u;   /* (the return address 0x2D820 gives it) */
+        sub_0002CA60_gen();
     }
+    ebx = sb; esi = ss; edi = sd;
+}
+static int pw_run_share(void)
+{
+    int n = 0;
+    for (;;) {
+        const int i = __sync_fetch_and_add(&s_pw_next, 1);
+        if (i >= s_pw_n) break;
+        pw_pose_one(s_pw_e[i].o, s_pw_e[i].arg);
+        __sync_fetch_and_add(&s_pw_done, 1);
+        n++;
+    }
+    return n;
+}
+#if defined(__vita__)
+extern int sceKernelDelayThread(unsigned int usec);
+#endif
+static unsigned long __stdcall pw_thread(void *arg)
+{
+    int slot = xbox_worker_stack_alloc();
+    uint32_t tib = xbox_AllocThreadTib(), seen = 0;
+    (void)arg;
+    if (slot < 0 || !tib) { tt_dbg("  [POSEPAR] no guest stack or TIB for the worker: the poses stay on the game thread\n"); s_pw_state = 0; return 0; }
+    g_esp = xbox_worker_stack_top(slot);
+    g_fs_base = tib;
+#if defined(__vita__)
+    {
+        extern int sceKernelChangeThreadCpuAffinityMask(int thid, int mask);
+        extern int sceKernelChangeThreadPriority(int thid, int prio);
+        const int t = sceKernelGetThreadId();
+        sceKernelChangeThreadCpuAffinityMask(t, 0x80000);
+        sceKernelChangeThreadPriority(t, 150);
+    }
+#endif
+    tt_dbg("  [POSEPAR] the figures' poses shared with a worker on core 3 (priority 150)\n");
+    s_pw_state = 1;
+    for (;;) {
+        uint32_t g;
+        WaitForSingleObject(s_pw_ev, 100);
+        g = s_pw_gen;
+        if (g == seen) continue;
+        seen = g;
+        if (!__sync_bool_compare_and_swap(&s_pw_st, 1, 2)) continue;   /* (the game thread did them all already) */
+        g_fp_control_word = s_pw_fpcw;   /* (the game thread's rounding: float-to-integer conversions) */
+        s_pw_worker += (unsigned)pw_run_share();
+        __sync_synchronize();
+        s_pw_st = 0;
+    }
+    return 0;
+}
+static int pw_on(void)
+{
+    int st = s_pw_state;
+    if (__builtin_expect(st >= 0, 1)) return st == 1;
+    {
+        extern int tt_core3(void);
+        const char *e = getenv("TT_POSEPAR");
+        if ((e && *e == '0') || !tt_core3()) { s_pw_state = 0; tt_dbg("  [POSEPAR] off (%s)\n", e && *e == '0' ? "TT_POSEPAR=0" : "no fourth core"); return 0; }
+        s_pw_state = 2;
+        s_pw_ev = CreateEventA(NULL, 0, 0, NULL);
+        if (!s_pw_ev || !CreateThread(NULL, 0x10000, pw_thread, NULL, 0, NULL)) { s_pw_state = 0; return 0; }
+        return 0;   /* (this frame the lifted loop: the worker starts) */
+    }
+}
+void sub_00025FE0(void)
+{
+    if (s_pw_state == 1) {
+        int n = 0;
+        while (__sync_lock_test_and_set(&s_pw_lock, 1)) { if (++n > 64) { Sleep(0); n = 0; } }
+        sub_00025FE0_gen();
+        __sync_lock_release(&s_pw_lock);
+        return;
+    }
+    sub_00025FE0_gen();
+}
+void sub_00051E10(void)
+{
+    uint32_t n, i, ser[PW_MAX], nser = 0, last_o = 0;
+    int np = 0, last_par = 0;
+    if (!pw_on() || coop_mode() || tt_vs_on() || tt_bonecensus_on()) { sub_00051E10_gen(); return; }
+    n = MEM32(0x19BD24u);
+    if (n > PW_MAX) { sub_00051E10_gen(); return; }
+    for (i = 0; i < n; i++) {
+        const uint32_t o = MEM32(0x19C654u + i * 4u), arg = MEM8(0x19C630u + i) ? 0u : 0x19BD30u + i * 0x40u;
+        const uint32_t vt = (o >= 0x10000u && o < 0x84000000u) ? MEM32(o) : 0;
+        int par = vt >= 0x10000u && vt < 0x84000000u && MEM32(vt + 0x24u) == 0x0002D820u;
+        if (par) { int k; for (k = 0; k < np; k++) if (s_pw_e[k].o == o) break; if (k < np) par = 0; }
+        if (par) { uint32_t j; for (j = 0; j < nser; j++) if (MEM32(0x19C654u + ser[j] * 4u) == o) break; if (j < nser) par = 0; }
+        if (par && MEM8(o + 0x90u)) { last_par = 1; last_o = o; continue; }   /* (posed already: 0x2D820 does nothing) */
+        if (par && tt_al_decide(o, arg)) {   /* (the pose LOD: the pose made last time stands -- the lifted "done" path, here) */
+            ecx = o; esp -= 4; MEM32(esp) = 0; esp -= 4; MEM32(esp) = arg; esp -= 4; MEM32(esp) = 0x0002D836u;
+            sub_0002CA60_gen();
+            last_par = 1; last_o = o; continue;
+        }
+        if (par) { s_pw_e[np].o = o; s_pw_e[np].arg = arg; np++; last_par = 1; last_o = o; }
+        else { ser[nser++] = i; last_par = 0; }
+    }
+    if (np) {
+        s_pw_fpcw = g_fp_control_word; s_pw_done = 0; s_pw_n = np;
+        __sync_synchronize();
+        s_pw_next = 0;
+        if (np > 1) { s_pw_st = 1; __sync_synchronize(); s_pw_gen++; SetEvent(s_pw_ev); }
+        pw_run_share();
+        if (np > 1 && __sync_bool_compare_and_swap(&s_pw_st, 1, 0)) { /* (the worker never started: all done here) */ }
+        else if (s_pw_done < np || s_pw_st) {
+#if defined(__vita__)
+            const unsigned long long t0 = sceKernelGetProcessTimeWide();
+            int spins = 0;
+            while (s_pw_done < np || s_pw_st) { if (++spins > 200) sceKernelDelayThread(30); }
+            s_pw_wait_us += (unsigned)(sceKernelGetProcessTimeWide() - t0);
+#else
+            while (s_pw_done < np || s_pw_st) Sleep(0);
+#endif
+        }
+        __sync_synchronize();
+        s_pw_poses += (unsigned)np;
+    }
+    {   /* the other entries, in their order, as the lifted loop calls them */
+        const uint32_t sb = ebx, ss = esi, sd = edi;
+        uint32_t j;
+        for (j = 0; j < nser; j++) {
+            const uint32_t k = ser[j], o = MEM32(0x19C654u + k * 4u), se = esp;
+            esp -= 4; MEM32(esp) = MEM8(0x19C630u + k) ? 0u : 0x19BD30u + k * 0x40u;
+            ecx = o;
+            esp -= 4; MEM32(esp) = 0x00051E68u;
+            RECOMP_ICALL_SAFE(MEM32(MEM32(o) + 0x24u), se);
+            ebx = sb; esi = ss; edi = sd;
+        }
+        s_pw_serial += nser;
+    }
+    if (last_par && last_o) TT_PW_SET_CUR(MEM32(last_o + 0x5E0u));   /* (the loop's last pose leaves its buffer "current") */
+    eax = MEM32(0x19BD24u);
+    s_pw_frames++;
+    {   /* ([POSEPAR] every 10 s) */
+        static uint32_t tl;
+        const uint32_t t = coop_now();
+        if (t - tl > 10000u) {
+            if (tl && s_pw_frames) tt_dbg("  [POSEPAR] in 10 s: %u passes, %.1f poses shared a pass (%.1f by the worker), %.1f other entries; the game thread waited %.2f ms a pass\n",
+                                          s_pw_frames, (double)s_pw_poses / s_pw_frames, (double)s_pw_worker / s_pw_frames, (double)s_pw_serial / s_pw_frames, s_pw_wait_us / 1000.0 / s_pw_frames);
+            tl = t; s_pw_frames = s_pw_poses = s_pw_worker = s_pw_serial = s_pw_wait_us = 0;
+        }
+    }
+    esp += 4;   /* (ret) */
 }
 
 /* (1.9.8) player 2's own sword: the HUD's health update (0xCCF30: the green fill, the red under it, the silver strip
