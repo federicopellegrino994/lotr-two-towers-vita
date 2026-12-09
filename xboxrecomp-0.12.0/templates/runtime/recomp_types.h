@@ -1759,6 +1759,11 @@ void recomp_unimpl(const char *text, uint32_t va);
 /* (each generated function looks the struct up once: RECOMP_PROF_ENTER at its
  * top declares _rctx -- postproc_prof.py) */
 #define RECOMP_CTX_DECL RecompRegs *const _rctx = recomp_ctx(); (void)_rctx
+/* (v251, Two Towers) the skeleton code's "current bone buffer" (the global at 0x201184, set by the pose
+ * 0x2CA60 and read by it and the functions after it) kept per thread, in the register file's spare word:
+ * the poses of a frame's figures run on two threads at once (twotowers_manual.c, sub_00051E10).
+ * twotowers/postproc_vita_fix.py turns every KMEM32(0x201184) into TT_K201184. */
+#define TT_K201184 (_rctx->r_pad)
 #undef XBOX_FS_BASE
 #define g_eax  (_rctx->r_eax)
 #define g_ecx  (_rctx->r_ecx)
@@ -1799,4 +1804,7 @@ void recomp_unimpl(const char *text, uint32_t va);
 #define RECOMP_CTX_DECL (void)0
 #endif
 
+#ifndef TT_K201184
+#define TT_K201184 KMEM32(0x201184)
+#endif
 #endif /* RECOMP_TYPES_H */

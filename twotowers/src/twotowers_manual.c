@@ -14846,6 +14846,36 @@ void sub_000181C0(void)
 /* (v107, PS Vita speed) the line-triangle test and the six stages of a
  * character's shadow volume written by hand: src/native_hot.c (the entry
  * points stay here, where the recompiler's override scan looks) */
+/* (v254) the generated bodies these wrappers (and native_hot.c) call: declared one per line so that
+ * generate.py's --exclude-manual scan (xboxrecomp manual_scan: "extern void sub_X_gen(void);") emits them
+ * as sub_X_gen -- before, they were renamed by hand in the generated files */
+extern void sub_0002FA10_gen(void);
+extern void sub_0002FAC0_gen(void);
+extern void sub_0002FCA0_gen(void);
+extern void sub_0002FD30_gen(void);
+extern void sub_0002FE40_gen(void);
+extern void sub_0002FED0_gen(void);
+extern void sub_0003FD30_gen(void);
+extern void sub_000458D0_gen(void);
+extern void sub_0004BC20_gen(void);
+extern void sub_000EB080_gen(void);
+extern void sub_000ECA50_gen(void);
+extern void sub_0011A830_gen(void);
+extern void sub_00129F79_gen(void);
+extern void sub_00129F95_gen(void);
+extern void sub_0013495E_gen(void);
+extern void sub_0013499D_gen(void);
+extern void sub_001349E0_gen(void);
+extern void sub_00134A1F_gen(void);
+extern void sub_00134A5A_gen(void);
+extern void sub_00134A99_gen(void);
+extern void sub_00134AB9_gen(void);
+extern void sub_00134AF8_gen(void);
+extern void sub_00134B33_gen(void);
+extern void sub_00134B72_gen(void);
+extern void sub_00134BD8_gen(void);
+extern void sub_00134C0B_gen(void);
+extern void sub_00134C45_gen(void);
 #define TT_NAT(a) extern void tt_nat_##a(void); void sub_##a(void) { tt_nat_##a(); }
 TT_NAT(0003FD30)
 TT_NAT(000458D0)

@@ -80,6 +80,9 @@ def main():
     run([py, os.path.join(GAME, "postproc_apu_io.py"), gen], quiet_filter=["rewritten"])
     # sampling-profiler hooks (nothing unless RECOMP_PROFILE is defined)
     run([py, os.path.join(GAME, "postproc_prof.py"), gen], quiet_filter=["hooks"])
+    # (PS Vita) stack / constant-address accesses and SSE registers in their fast forms
+    run([py, os.path.join(GAME, "postproc_fast.py"), gen], quiet_filter=["fast forms"])
+    run([py, os.path.join(GAME, "postproc_vita_fix.py"), gen], quiet_filter=["per thread"])
     n = len([f for f in os.listdir(gen) if f.endswith(".c")])
     print("Done: %d source files in twotowers/src/recomp/gen. Now build with CMake (README.md)." % n)
 
