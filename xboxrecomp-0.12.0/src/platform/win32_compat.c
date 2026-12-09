@@ -765,7 +765,9 @@ static void *thread_trampoline(void *arg)
     {   /* (v72) cores 0 and 2: core 1 is the render thread's (nv2a_pb_scan.c) */
         extern int sceKernelChangeThreadCpuAffinityMask(int thid, int mask);
         extern int sceKernelGetThreadId(void);
-        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), 0x50000);
+        extern int tt_core0_alone(void);
+        /* (v258) with the fourth core and the frame thread alone on core 0: the other guest threads on cores 2-3 */
+        sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), tt_core0_alone() ? 0xC0000 : 0x50000);
     }
 #endif
 

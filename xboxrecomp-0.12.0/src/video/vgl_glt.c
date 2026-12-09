@@ -591,12 +591,24 @@ int tt_core3(void)
     }
     return s_core3;
 }
+/* (v258) the game's frame thread alone on core 0 (CapUnlocker's fourth core in use): the v257 log has it running
+ * 48 of a 54.5 ms prologue frame, sharing cores 0/2 with the other guest threads and every thread made without a
+ * core (vitaGL's, SDL's, the file read-ahead...), moved between them about once a frame. Those go to cores 1-2 /
+ * 2-3 now. (v73's hang with it alone on core 0 -- a loading thread spun there waiting for a thread that never got
+ * the core -- cannot happen: no other guest thread is on core 0.) TT_CORE0=0: as before. */
+int tt_core0_alone(void)
+{
+    static int r = -1;
+    if (r < 0) { const char *e = getenv("TT_CORE0"); r = !(e && e[0] == '0') && tt_core3(); }
+    return r;
+}
 SceUID __wrap_sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int pri, SceSize stack, SceUInt attr,
                                     int mask, const SceKernelThreadOptParam *opt)
 {
     if ((mask == 0 || (mask & 0x80000)) && strcmp(name ? name : "", "tt_glt") != 0 && strncmp(name ? name : "", "tt_c3_", 6) != 0 && tt_core3()) {
-        mask &= 0x70000;
-        if (!mask) mask = 0x70000;   /* (cores 0-2: core 3 is the GL worker's) */
+        const int def = tt_core0_alone() ? 0x60000 : 0x70000;   /* (v258: not core 0 -- the frame thread's) */
+        mask &= def;
+        if (!mask) mask = def;   /* (cores 0-2: core 3 is the GL worker's) */
     }
     return __real_sceKernelCreateThread(name, entry, pri, stack, attr, mask, opt);
 }

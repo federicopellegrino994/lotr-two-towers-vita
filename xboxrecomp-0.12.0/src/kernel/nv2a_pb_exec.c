@@ -1849,9 +1849,10 @@ void xbox_PerfWaitNote(int inwait)
                 /* (v73: on cores 0 and 2 like the other threads -- pinned to
                  * core 0 alone, the loading screen's thread spun there and the
                  * thread it waited for never ran: v72 stuck loading) */
-                int r = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), 0x50000);
+                extern int tt_core0_alone(void);
+                int r = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), tt_core0_alone() ? 0x10000 : 0x50000);   /* (v258: core 0 alone with the fourth core) */
                 { extern volatile int g_thid_game; g_thid_game = sceKernelGetThreadId(); }   /* (v120, [CPU]) */
-                fprintf(stderr, "  [PERF] the frame thread on cores 0 and 2 (%08X)\n", (unsigned)r);
+                fprintf(stderr, "  [PERF] the frame thread on its cores (%08X)\n", (unsigned)r);
             }
 #endif
             if (n++ < 8) fprintf(stderr, "  [PERF] the game's frame thread: %lu\n", (unsigned long)t);
