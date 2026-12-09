@@ -14424,9 +14424,10 @@ extern void sub_00025FE0_gen(void);
 static struct { uint32_t o, arg; } s_pw_e[PW_MAX];
 static volatile int s_pw_n, s_pw_next, s_pw_done, s_pw_state = -1;   /* state: -1 not decided, 0 off, 1 on */
 static volatile uint32_t s_pw_gen;
-static volatile int s_pw_st;   /* the worker's part in a pass: 0 none, 1 asked, 2 running (the game thread waits for 0) */
+static volatile int s_pw_st[2];   /* each worker's part in a pass: 0 none, 1 asked, 2 running (the game thread waits for 0) */
+static int s_pw_nw = 1;   /* (v260) the workers: core 3, and core 2 unless TT_POSEPAR2=0 */
 static volatile uint16_t s_pw_fpcw;
-static void *s_pw_ev;
+static void *s_pw_ev[2];
 static volatile int s_pw_lock;   /* (the attachments' update) */
 static volatile unsigned s_pw_frames, s_pw_poses, s_pw_worker, s_pw_serial, s_pw_wait_us;
 static void pw_pose_one(uint32_t o, uint32_t arg)
@@ -14461,9 +14462,9 @@ extern int sceKernelDelayThread(unsigned int usec);
 #endif
 static unsigned long __stdcall pw_thread(void *arg)
 {
+    const int w = (int)(uintptr_t)arg;
     int slot = xbox_worker_stack_alloc();
     uint32_t tib = xbox_AllocThreadTib(), seen = 0;
-    (void)arg;
     if (slot < 0 || !tib) { tt_dbg("  [POSEPAR] no guest stack or TIB for the worker: the poses stay on the game thread\n"); s_pw_state = 0; return 0; }
     g_esp = xbox_worker_stack_top(slot);
     g_fs_base = tib;
@@ -14472,23 +14473,23 @@ static unsigned long __stdcall pw_thread(void *arg)
         extern int sceKernelChangeThreadCpuAffinityMask(int thid, int mask);
         extern int sceKernelChangeThreadPriority(int thid, int prio);
         const int t = sceKernelGetThreadId();
-        sceKernelChangeThreadCpuAffinityMask(t, 0x80000);
+        sceKernelChangeThreadCpuAffinityMask(t, w ? 0x40000 : 0x80000);
         sceKernelChangeThreadPriority(t, 150);
     }
 #endif
-    tt_dbg("  [POSEPAR] the figures' poses shared with a worker on core 3 (priority 150)\n");
-    s_pw_state = 1;
+    tt_dbg("  [POSEPAR] the figures' poses shared with a worker on core %d (priority 150)\n", w ? 2 : 3);
+    if (!w) s_pw_state = 1;
     for (;;) {
         uint32_t g;
-        WaitForSingleObject(s_pw_ev, 100);
+        WaitForSingleObject(s_pw_ev[w], 100);
         g = s_pw_gen;
         if (g == seen) continue;
         seen = g;
-        if (!__sync_bool_compare_and_swap(&s_pw_st, 1, 2)) continue;   /* (the game thread did them all already) */
+        if (!__sync_bool_compare_and_swap(&s_pw_st[w], 1, 2)) continue;   /* (the game thread did them all already) */
         g_fp_control_word = s_pw_fpcw;   /* (the game thread's rounding: float-to-integer conversions) */
         s_pw_worker += (unsigned)pw_run_share();
         __sync_synchronize();
-        s_pw_st = 0;
+        s_pw_st[w] = 0;
     }
     return 0;
 }
@@ -14501,8 +14502,15 @@ static int pw_on(void)
         const char *e = getenv("TT_POSEPAR");
         if ((e && *e == '0') || !tt_core3()) { s_pw_state = 0; tt_dbg("  [POSEPAR] off (%s)\n", e && *e == '0' ? "TT_POSEPAR=0" : "no fourth core"); return 0; }
         s_pw_state = 2;
-        s_pw_ev = CreateEventA(NULL, 0, 0, NULL);
-        if (!s_pw_ev || !CreateThread(NULL, 0x10000, pw_thread, NULL, 0, NULL)) { s_pw_state = 0; return 0; }
+        s_pw_ev[0] = CreateEventA(NULL, 0, 0, NULL);
+        if (!s_pw_ev[0] || !CreateThread(NULL, 0x10000, pw_thread, (void *)0, 0, NULL)) { s_pw_state = 0; return 0; }
+        {   /* (v260) a second worker on core 2 (the sound chip and XACT's worker there use ~40% of it) */
+            const char *e2 = getenv("TT_POSEPAR2");
+            if (!(e2 && *e2 == '0')) {
+                s_pw_ev[1] = CreateEventA(NULL, 0, 0, NULL);
+                if (s_pw_ev[1] && CreateThread(NULL, 0x10000, pw_thread, (void *)1, 0, NULL)) s_pw_nw = 2;
+            }
+        }
         return 0;   /* (this frame the lifted loop: the worker starts) */
     }
 }
@@ -14557,17 +14565,23 @@ void sub_00051E10(void)
         __sync_synchronize();
         s_pw_next = 0;
         s_pw_game_ctx = TT_PW_ME();
-        if (np > 1) { s_pw_phase = 1; s_pw_st = 1; __sync_synchronize(); s_pw_gen++; SetEvent(s_pw_ev); }
+        if (np > 1) {
+            int w;
+            s_pw_phase = 1;
+            for (w = 0; w < s_pw_nw; w++) s_pw_st[w] = 1;
+            __sync_synchronize(); s_pw_gen++;
+            for (w = 0; w < s_pw_nw; w++) SetEvent(s_pw_ev[w]);
+        }
         pw_run_share();
-        if (np > 1 && __sync_bool_compare_and_swap(&s_pw_st, 1, 0)) { /* (the worker never started: all done here) */ }
-        else if (s_pw_done < np || s_pw_st) {
+        if (np > 1) { int w; for (w = 0; w < s_pw_nw; w++) __sync_bool_compare_and_swap(&s_pw_st[w], 1, 0); }   /* (a worker that never started: nothing to wait for) */
+        if (s_pw_done < np || s_pw_st[0] || s_pw_st[1]) {
 #if defined(__vita__)
             const unsigned long long t0 = sceKernelGetProcessTimeWide();
             int spins = 0;
-            while (s_pw_done < np || s_pw_st) { if (++spins > 200) sceKernelDelayThread(30); }
+            while (s_pw_done < np || s_pw_st[0] || s_pw_st[1]) { if (++spins > 200) sceKernelDelayThread(30); }
             s_pw_wait_us += (unsigned)(sceKernelGetProcessTimeWide() - t0);
 #else
-            while (s_pw_done < np || s_pw_st) Sleep(0);
+            while (s_pw_done < np || s_pw_st[0] || s_pw_st[1]) Sleep(0);
 #endif
         }
         __sync_synchronize();
