@@ -14506,7 +14506,7 @@ static int pw_on(void)
         if (!s_pw_ev[0] || !CreateThread(NULL, 0x10000, pw_thread, (void *)0, 0, NULL)) { s_pw_state = 0; return 0; }
         {   /* (v260) a second worker on core 2 (the sound chip and XACT's worker there use ~40% of it) */
             const char *e2 = getenv("TT_POSEPAR2");
-            if (!(e2 && *e2 == '0')) {
+            if (e2 && *e2 == '1') {   /* (v261: off unless =1 -- v260 slower) */
                 s_pw_ev[1] = CreateEventA(NULL, 0, 0, NULL);
                 if (s_pw_ev[1] && CreateThread(NULL, 0x10000, pw_thread, (void *)1, 0, NULL)) s_pw_nw = 2;
             }

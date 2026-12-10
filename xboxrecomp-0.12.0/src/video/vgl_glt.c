@@ -599,7 +599,7 @@ int tt_core3(void)
 int tt_core0_alone(void)
 {
     static int r = -1;
-    if (r < 0) { const char *e = getenv("TT_CORE0"); r = !(e && e[0] == '0') && tt_core3(); }
+    if (r < 0) { const char *e = getenv("TT_CORE0"); r = (e && e[0] == '1') && tt_core3(); }   /* (v261: off unless =1 -- v260 slower) */
     return r;
 }
 SceUID __wrap_sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int pri, SceSize stack, SceUInt attr,
